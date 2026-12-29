@@ -1,0 +1,22 @@
+services:
+  kurumi:
+    build: .
+    container_name: kurumi_bot
+    restart: unless-stopped
+    env_file: .env
+    networks:
+      - backend
+      - proxy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
+      - "traefik.http.routers.kurumi.rule=Host(`${API_DOMAIN:-kurumi.koretechdev.com}`)"
+      - "traefik.http.routers.kurumi.entrypoints=websecure"
+      - "traefik.http.routers.kurumi.tls.certresolver=letsencrypt"
+      - "traefik.http.services.kurumi.loadbalancer.server.port=3000"
+
+networks:
+  backend:
+    external: true
+  proxy:
+    external: true
