@@ -27,10 +27,19 @@ export async function createSeries(
     return;
   }
 
+  const qcCount = body.qcCount ?? 1;
+  if (!Number.isInteger(qcCount) || qcCount < 1 || qcCount > 4) {
+    sendJson(res, 400, {
+      error: "qcCount must be an integer between 1 and 4.",
+    });
+    return;
+  }
+
   const created = await Series.create({
     guildId: body.guildId,
     name: body.name.trim(),
     totalEpisodes: body.totalEpisodes,
+    qcCount,
     currentEpisode: 1,
   });
   sendJson(res, 201, created);

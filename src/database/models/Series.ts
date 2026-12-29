@@ -76,6 +76,7 @@ export interface ISeries extends Document {
   currentEpisode: number;
   coverImage?: string;
   isPublic: boolean;
+  qcCount: number;
   status: ProjectStatus;
   stages: ISeriesStages;
   staff: ISeriesStaff;
@@ -92,6 +93,7 @@ const seriesSchema = new Schema<ISeries>(
     currentEpisode: { type: Number, default: 1, min: 1 },
     coverImage: { type: String, required: false },
     isPublic: { type: Boolean, default: true },
+    qcCount: { type: Number, default: 1, min: 1, max: 4 },
     status: {
       type: String,
       enum: ["active", "paused", "dropped"],

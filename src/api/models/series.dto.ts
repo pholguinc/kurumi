@@ -4,6 +4,7 @@ export interface CreateSeriesDto {
   guildId?: string;
   name?: string;
   totalEpisodes?: number;
+  qcCount?: number;
 }
 
 export interface UpdateProgressDto {

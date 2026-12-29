@@ -8,6 +8,7 @@ import {
   GuildMemberRoleManager,
   ModalBuilder,
   SlashCommandBuilder,
+  StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
 } from "discord.js";
@@ -82,8 +83,8 @@ const ROLE_LABELS: Record<FansubRole, string> = {
   kfx: "KFX (Karaokes)",
   stm: "STM (Timing Canciones)",
   prep: "PREP (Preparación)",
-  spot: "SPOT (Spotting)",
-  atlc: "ATLC (Alt TLC)",
+  spot: "SPOT (Marcado de carteles)",
+  atlc: "ATLC (Segunda Revisión Traducción)",
   qc: "QC (Control de Calidad)",
   qc2: "QC2 (Control de Calidad)",
   qc3: "QC3 (Control de Calidad)",
@@ -221,7 +222,7 @@ export default createCommand({
     .addSubcommand((sub) =>
       sub
         .setName("staff")
-        .setDescription("Asigna uno o varios miembros del staff a la serie")
+        .setDescription("Asigna uno o varios roles a un miembro de la serie")
         .addStringOption((opt) =>
           opt
             .setName("nombre")
@@ -230,49 +231,10 @@ export default createCommand({
             .setAutocomplete(true),
         )
         .addUserOption((opt) =>
-          opt.setName("tl").setDescription("Traductor (TL)").setRequired(false),
-        )
-        .addUserOption((opt) =>
           opt
-            .setName("tlc")
-            .setDescription("Corrector (TLC)")
-            .setRequired(false),
-        )
-        .addUserOption((opt) =>
-          opt.setName("enc").setDescription("Encoder (ENC)").setRequired(false),
-        )
-        .addUserOption((opt) =>
-          opt.setName("ed").setDescription("Editor (ED)").setRequired(false),
-        )
-        .addUserOption((opt) =>
-          opt
-            .setName("ts")
-            .setDescription("Typesetter (TS)")
-            .setRequired(false),
-        )
-        .addUserOption((opt) =>
-          opt
-            .setName("qc")
-            .setDescription("Control de calidad (QC / QC1)")
-            .setRequired(false),
-        )
-        .addUserOption((opt) =>
-          opt
-            .setName("qc2")
-            .setDescription("Control de calidad (QC2)")
-            .setRequired(false),
-        )
-        .addUserOption((opt) =>
-          opt
-            .setName("qc3")
-            .setDescription("Control de calidad (QC3)")
-            .setRequired(false),
-        )
-        .addUserOption((opt) =>
-          opt
-            .setName("qc4")
-            .setDescription("Control de calidad (QC4)")
-            .setRequired(false),
+            .setName("miembro")
+            .setDescription("Miembro del servidor a asignar")
+            .setRequired(true),
         ),
     )
     .addSubcommand((sub) =>
@@ -293,6 +255,14 @@ export default createCommand({
               "¿Proyecto público? (False = Privado, solo rol Slave)",
             )
             .setRequired(false),
+        )
+        .addIntegerOption((opt) =>
+          opt
+            .setName("qc")
+            .setDescription("Cantidad de QC (1 a 4)")
+            .setRequired(false)
+            .setMinValue(1)
+            .setMaxValue(4),
         )
         .addStringOption((opt) =>
           opt
@@ -381,7 +351,7 @@ export default createCommand({
     .addSubcommand((sub) =>
       sub
         .setName("bulk")
-        .setDescription("Avanza varios episodios de un proyecto a la vez")
+        .setDescription("Marca tu rol como completado en un rango de episodios")
         .addStringOption((opt) =>
           opt
             .setName("nombre")
@@ -391,10 +361,26 @@ export default createCommand({
         )
         .addIntegerOption((opt) =>
           opt
-            .setName("episodio")
-            .setDescription("Número de episodio al que quieres avanzar")
+            .setName("desde")
+            .setDescription("Episodio inicial")
             .setRequired(true)
-            .setMinValue(1),
+            .setMinValue(1)
+            .setAutocomplete(true),
+        )
+        .addIntegerOption((opt) =>
+          opt
+            .setName("hasta")
+            .setDescription("Episodio final")
+            .setRequired(true)
+            .setMinValue(1)
+            .setAutocomplete(true),
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName("rol")
+            .setDescription("Rol a marcar (obligatorio si tienes varios asignados)")
+            .setRequired(false)
+            .setAutocomplete(true),
         ),
     )
     .addSubcommand((sub) =>
@@ -595,10 +581,18 @@ export default createCommand({
           .setValue(defaultCover)
           .setRequired(false);
 
+        const qcInput = new TextInputBuilder()
+          .setCustomId("qc_count")
+          .setLabel("Cantidad de QC (1 a 4)")
+          .setStyle(TextInputStyle.Short)
+          .setValue("1")
+          .setRequired(true);
+
         modal.addComponents(
           new ActionRowBuilder<TextInputBuilder>().addComponents(nameInput),
           new ActionRowBuilder<TextInputBuilder>().addComponents(episodesInput),
           new ActionRowBuilder<TextInputBuilder>().addComponents(coverInput),
+          new ActionRowBuilder<TextInputBuilder>().addComponents(qcInput),
         );
 
         await buttonInteraction.showModal(modal);
@@ -618,6 +612,17 @@ export default createCommand({
         );
         const coverImage =
           submitted.fields.getTextInputValue("cover").trim() || undefined;
+        const qcRaw = Number.parseInt(
+          submitted.fields.getTextInputValue("qc_count").trim(),
+          10,
+        );
+        if (Number.isNaN(qcRaw) || qcRaw < 1 || qcRaw > 4) {
+          await submitted.editReply(
+            "❌ La cantidad de QC debe ser un número entre **1** y **4**.",
+          );
+          return;
+        }
+        const qcCount = qcRaw;
 
         if (Number.isNaN(totalEpisodes) || totalEpisodes < 1) {
           await submitted.editReply(
@@ -641,6 +646,7 @@ export default createCommand({
           currentEpisode: 1,
           coverImage,
           isPublic,
+          qcCount,
         });
 
         const embed = new EmbedBuilder()
@@ -827,28 +833,7 @@ export default createCommand({
 
     if (subcommand === "staff") {
       const name = interaction.options.getString("nombre", true).trim();
-      const roleOptions: FansubRole[] = [
-        "tl",
-        "tlc",
-        "enc",
-        "ed",
-        "ts",
-        "qc",
-        "qc2",
-        "qc3",
-        "qc4",
-      ];
-      const assignments = roleOptions.flatMap((role) => {
-        const user = interaction.options.getUser(role);
-        return user ? [{ role, user }] : [];
-      });
-
-      if (assignments.length === 0) {
-        await interaction.editReply(
-          "⚠️ Debes indicar al menos un miembro para asignar (TL, TLC, ENC, ED, TS, QC1-QC4).",
-        );
-        return;
-      }
+      const member = interaction.options.getUser("miembro", true);
 
       const series = await Series.findOne({ guildId, name });
       if (!series) {
@@ -856,34 +841,96 @@ export default createCommand({
         return;
       }
 
-      if (!series.staff) {
-        series.staff = {};
+      const qcLimit = series.qcCount ?? 1;
+      const allRoles = (Object.keys(ROLE_LABELS) as FansubRole[]).filter(
+        (r) => {
+          if (r === "qc2") return qcLimit >= 2;
+          if (r === "qc3") return qcLimit >= 3;
+          if (r === "qc4") return qcLimit >= 4;
+          return true;
+        },
+      );
+      const availableRoles = allRoles.filter((r) => !series.staff?.[r]);
+
+      if (availableRoles.length === 0) {
+        await interaction.editReply(
+          `✅ Todos los roles de **${series.name}** ya están asignados.`,
+        );
+        return;
       }
 
-      for (const { role, user } of assignments) {
-        series.staff[role] = user.id;
-      }
-      await series.save();
-
-      const changes = assignments
-        .map(
-          ({ role, user }) =>
-            `• **${getRoleLabel(role, series)}**: <@${user.id}>`,
-        )
-        .join("\n");
-
-      const embed = new EmbedBuilder()
-        .setTitle(`👥 Staff actualizado: ${series.name}`)
-        .setColor(0xe11d48)
-        .setDescription(
-          `Se asignó el staff:\n${changes}\n\n**Staff actual:**\n${formatStaff(series)}`,
+      const selectId = `staff-roles-${interaction.id}`;
+      const select = new StringSelectMenuBuilder()
+        .setCustomId(selectId)
+        .setPlaceholder("Selecciona uno o varios roles disponibles")
+        .setMinValues(1)
+        .setMaxValues(availableRoles.length)
+        .addOptions(
+          availableRoles.map((r) => ({
+            label: ROLE_LABELS[r],
+            value: r,
+          })),
         );
 
-      if (series.coverImage) {
-        embed.setThumbnail(series.coverImage);
-      }
+      const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+        select,
+      );
 
-      await interaction.editReply({ embeds: [embed] });
+      const botAvatar = interaction.client.user.displayAvatarURL();
+      const promptEmbed = new EmbedBuilder()
+        .setColor(0xa855f7)
+        .setAuthor({ name: "KURUMI FANSUB", iconURL: botAvatar })
+        .setTitle(`👥 Asignar roles en ${series.name}`)
+        .setDescription(
+          `Selecciona los roles que tendrá <@${member.id}> en el menú de abajo:`,
+        )
+        .setFooter({ text: "Kurumi Fansub • Staff", iconURL: botAvatar })
+        .setTimestamp();
+
+      if (series.coverImage) promptEmbed.setThumbnail(series.coverImage);
+
+      const msg = await interaction.editReply({
+        embeds: [promptEmbed],
+        components: [row],
+      });
+
+      try {
+        const sel = await msg.awaitMessageComponent({
+          componentType: ComponentType.StringSelect,
+          filter: (i) =>
+            i.customId === selectId && i.user.id === interaction.user.id,
+          time: 120_000,
+        });
+
+        const selectedRoles = sel.values as FansubRole[];
+        if (!series.staff) {
+          series.staff = {};
+        }
+
+        for (const r of selectedRoles) {
+          series.staff[r] = member.id;
+        }
+        await series.save();
+
+        const rolesText = selectedRoles
+          .map((r) => `**${ROLE_LABELS[r]}**`)
+          .join(", ");
+
+        const doneEmbed = new EmbedBuilder()
+          .setColor(0xa855f7)
+          .setAuthor({ name: "KURUMI FANSUB", iconURL: botAvatar })
+          .setTitle(`👥 Staff actualizado: ${series.name}`)
+          .setDescription(
+            `Se asignó a <@${member.id}> en: ${rolesText}\n\n**Staff actual:**\n${formatStaff(series)}`,
+          )
+          .setFooter({ text: "Kurumi Fansub • Staff", iconURL: botAvatar })
+          .setTimestamp();
+
+        if (series.coverImage) doneEmbed.setThumbnail(series.coverImage);
+        await sel.update({ embeds: [doneEmbed], components: [] });
+      } catch {
+        // Timed out
+      }
       return;
     }
 
@@ -896,12 +943,13 @@ export default createCommand({
       }
       const name = interaction.options.getString("nombre", true).trim();
       const isPublic = interaction.options.getBoolean("publico");
+      const qcCountOpt = interaction.options.getInteger("qc");
       const role = interaction.options.getString("rol") as FansubRole | null;
       const member = interaction.options.getUser("miembro");
 
-      if (isPublic === null && (!role || !member)) {
+      if (isPublic === null && qcCountOpt === null && (!role || !member)) {
         await interaction.editReply(
-          "⚠️ Debes indicar `publico`, o bien `rol` y `miembro` para editar.",
+          "⚠️ Debes indicar `publico`, `qc`, o bien `rol` y `miembro` para editar.",
         );
         return;
       }
@@ -917,6 +965,11 @@ export default createCommand({
       if (isPublic !== null) {
         series.isPublic = isPublic;
         changes.push(`Visibilidad: ${isPublic ? "🌐 Público" : "🔒 Privado"}`);
+      }
+
+      if (qcCountOpt !== null) {
+        series.qcCount = qcCountOpt;
+        changes.push(`Cantidad de QC: **${qcCountOpt}**`);
       }
 
       if (role && member) {
@@ -1183,7 +1236,9 @@ export default createCommand({
 
     if (subcommand === "bulk") {
       const name = interaction.options.getString("nombre", true).trim();
-      const targetEpisode = interaction.options.getInteger("episodio", true);
+      const fromEp = interaction.options.getInteger("desde", true);
+      const toEp = interaction.options.getInteger("hasta", true);
+      const requestedRole = interaction.options.getString("rol") as FansubRole | null;
       const series = await Series.findOne({ guildId, name });
 
       if (!series) {
@@ -1191,18 +1246,89 @@ export default createCommand({
         return;
       }
 
-      const clamped = Math.min(targetEpisode, series.totalEpisodes);
-      series.currentEpisode = clamped;
-      series.stages = buildStages(false);
+      if (fromEp > toEp || toEp > series.totalEpisodes) {
+        await interaction.editReply(
+          `❌ Rango inválido. Debe estar entre **1** y **${series.totalEpisodes}** (y \`desde\` ≤ \`hasta\`).`,
+        );
+        return;
+      }
+
+      const allRoles = Object.keys(ROLE_LABELS) as FansubRole[];
+      const myRoles = allRoles.filter(
+        (r) => series.staff?.[r] === interaction.user.id,
+      );
+
+      if (myRoles.length === 0) {
+        const botAvatar = interaction.client.user.displayAvatarURL();
+        const errEmbed = new EmbedBuilder()
+          .setColor(0xef4444)
+          .setAuthor({ name: "KURUMI FANSUB", iconURL: botAvatar })
+          .setTitle(`❌ ${series.name} — Sin rol asignado`)
+          .setDescription(
+            `No tienes ningún rol asignado en **${series.name}**.`,
+          )
+          .setFooter({ text: "Kurumi Fansub • Error", iconURL: botAvatar })
+          .setTimestamp();
+        if (series.coverImage) errEmbed.setThumbnail(series.coverImage);
+        await interaction.editReply({ embeds: [errEmbed] });
+        return;
+      }
+
+      let targetRole: FansubRole;
+      if (requestedRole) {
+        if (!myRoles.includes(requestedRole)) {
+          const botAvatar = interaction.client.user.displayAvatarURL();
+          const errEmbed = new EmbedBuilder()
+            .setColor(0xef4444)
+            .setAuthor({ name: "KURUMI FANSUB", iconURL: botAvatar })
+            .setTitle(`❌ ${series.name} — Rol no autorizado`)
+            .setDescription(
+              `No tienes asignado el rol **${ROLE_LABELS[requestedRole] ?? requestedRole.toUpperCase()}** en **${series.name}**.`,
+            )
+            .setFooter({ text: "Kurumi Fansub • Error", iconURL: botAvatar })
+            .setTimestamp();
+          if (series.coverImage) errEmbed.setThumbnail(series.coverImage);
+          await interaction.editReply({ embeds: [errEmbed] });
+          return;
+        }
+        targetRole = requestedRole;
+      } else if (myRoles.length === 1) {
+        targetRole = myRoles[0]!;
+      } else {
+        const list = myRoles.map((r) => `**${ROLE_LABELS[r]}**`).join(", ");
+        await interaction.editReply(
+          `⚠️ Tienes varios roles asignados en **${series.name}** (${list}). Selecciona uno en la opción \`rol\`.`,
+        );
+        return;
+      }
+
+      if (
+        series.currentEpisode >= fromEp &&
+        series.currentEpisode <= toEp
+      ) {
+        series.stages[targetRole] = true;
+      }
+
+      if (!series.history) series.history = [];
+      const now = new Date();
+      for (let ep = fromEp; ep <= toEp; ep++) {
+        series.history.push({
+          episode: ep,
+          role: targetRole,
+          userId: interaction.user.id,
+          action: "done",
+          at: now,
+        });
+      }
       await series.save();
 
       const botAvatar = interaction.client.user.displayAvatarURL();
       const embed = new EmbedBuilder()
         .setColor(0xa855f7)
         .setAuthor({ name: "KURUMI FANSUB", iconURL: botAvatar })
-        .setTitle(`⏩ ${series.name} — Actualizado en lote`)
+        .setTitle(`⏩ ${series.name} — Marcado en lote`)
         .setDescription(
-          `El episodio actual se estableció en **${series.currentEpisode} / ${series.totalEpisodes}** y se reiniciaron las etapas.`,
+          `✅ Se marcó **${ROLE_LABELS[targetRole]}** como completado del episodio **${fromEp}** al **${toEp}**.`,
         )
         .setFooter({ text: "Kurumi Fansub • Bulk", iconURL: botAvatar })
         .setTimestamp();
@@ -1470,20 +1596,124 @@ export default createCommand({
       interaction.guildId &&
       mongoose.connection.readyState === 1
     ) {
-      if (focusedOption.name === "rol") {
-        if (
-          subcommand === "done" ||
-          subcommand === "undone" ||
-          subcommand === "unassign"
-        ) {
+      if (
+        subcommand === "bulk" &&
+        (focusedOption.name === "desde" || focusedOption.name === "hasta")
+      ) {
+        const seriesName = interaction.options.getString("nombre")?.trim();
+        if (!seriesName) {
+          await interaction.respond([]);
+          return;
+        }
+
+        const series = await Series.findOne({
+          guildId: interaction.guildId,
+          name: seriesName,
+        });
+        if (!series) {
+          await interaction.respond([]);
+          return;
+        }
+
+        const allRoles = Object.keys(ROLE_LABELS) as FansubRole[];
+        const requestedRole = interaction.options.getString("rol") as FansubRole | null;
+        const myRoles = allRoles.filter(
+          (r) => series.staff?.[r] === interaction.user.id,
+        );
+        const targetRole =
+          requestedRole ?? (myRoles.length === 1 ? myRoles[0]! : null);
+
+        const doneEpisodes = new Set<number>();
+        if (targetRole) {
+          for (const h of series.history ?? []) {
+            if (h.role !== targetRole) continue;
+            if (h.action === "done") doneEpisodes.add(h.episode);
+            else if (h.action === "undone") doneEpisodes.delete(h.episode);
+          }
+          if (series.stages?.[targetRole]) {
+            doneEpisodes.add(series.currentEpisode);
+          }
+        }
+
+        const fromVal =
+          focusedOption.name === "hasta"
+            ? (interaction.options.getInteger("desde") ?? 1)
+            : 1;
+
+        const choices: { name: string; value: number }[] = [];
+        for (let ep = fromVal; ep <= series.totalEpisodes; ep++) {
+          if (doneEpisodes.has(ep)) continue;
+          const label = `Episodio ${ep}`;
+          if (focused && !String(ep).includes(focused) && !label.toLowerCase().includes(focused.toLowerCase())) {
+            continue;
+          }
+          choices.push({ name: label, value: ep });
+          if (choices.length >= 25) break;
+        }
+
+        await interaction.respond(choices);
+        return;
+      }
+
+      if (
+        focusedOption.name === "rol" ||
+        ["rol2", "rol3", "rol4", "rol5"].includes(focusedOption.name)
+      ) {
+        if (subcommand === "bulk") {
+          const seriesName = interaction.options.getString("nombre")?.trim();
           const allRoles = Object.keys(ROLE_LABELS) as FansubRole[];
+          let availableRoles = allRoles;
+
+          if (seriesName) {
+            const series = await Series.findOne({
+              guildId: interaction.guildId,
+              name: seriesName,
+            });
+            if (series) {
+              availableRoles = allRoles.filter(
+                (r) => series.staff?.[r] === interaction.user.id,
+              );
+            }
+          }
+
           const q = focused.toLowerCase();
-          const choices = allRoles
+          const choices = availableRoles
             .filter(
               (r) =>
                 !q ||
                 r.toLowerCase().includes(q) ||
-                ROLE_LABELS[r].toLowerCase().includes(q)
+                ROLE_LABELS[r].toLowerCase().includes(q),
+            )
+            .map((r) => ({
+              name: ROLE_LABELS[r],
+              value: r,
+            }));
+          await interaction.respond(choices.slice(0, 25));
+          return;
+        }
+        if (
+          subcommand === "done" ||
+          subcommand === "undone" ||
+          subcommand === "unassign" ||
+          subcommand === "staff"
+        ) {
+          const allRoles = Object.keys(ROLE_LABELS) as FansubRole[];
+          const pickedInCommand = new Set<string>();
+          if (subcommand === "staff") {
+            for (const optName of ["rol", "rol2", "rol3", "rol4", "rol5"]) {
+              if (optName === focusedOption.name) continue;
+              const val = interaction.options.getString(optName);
+              if (val) pickedInCommand.add(val);
+            }
+          }
+          const q = focused.toLowerCase();
+          const choices = allRoles
+            .filter(
+              (r) =>
+                !pickedInCommand.has(r) &&
+                (!q ||
+                  r.toLowerCase().includes(q) ||
+                  ROLE_LABELS[r].toLowerCase().includes(q)),
             )
             .map((r) => ({
               name: ROLE_LABELS[r],
