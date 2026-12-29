@@ -305,6 +305,14 @@ export default createCommand({
             .setDescription("Etapa/rol completado")
             .setRequired(true)
             .setAutocomplete(true),
+        )
+        .addIntegerOption((opt) =>
+          opt
+            .setName("episodio")
+            .setDescription("Número de episodio (por defecto el actual)")
+            .setRequired(false)
+            .setMinValue(1)
+            .setAutocomplete(true),
         ),
     )
     .addSubcommand((sub) =>
@@ -323,6 +331,14 @@ export default createCommand({
             .setName("rol")
             .setDescription("Etapa/rol a desmarcar")
             .setRequired(true)
+            .setAutocomplete(true),
+        )
+        .addIntegerOption((opt) =>
+          opt
+            .setName("episodio")
+            .setDescription("Número de episodio (por defecto el actual)")
+            .setRequired(false)
+            .setMinValue(1)
             .setAutocomplete(true),
         ),
     )
@@ -989,6 +1005,7 @@ export default createCommand({
     if (subcommand === "done" || subcommand === "undone") {
       const name = interaction.options.getString("nombre", true).trim();
       const role = interaction.options.getString("rol", true) as FansubRole;
+      const requestedEpisode = interaction.options.getInteger("episodio");
       const completed = subcommand === "done";
 
       const series = await Series.findOne({ guildId, name });
@@ -997,7 +1014,17 @@ export default createCommand({
         return;
       }
 
-      if (completed) {
+      const targetEpisode = requestedEpisode ?? series.currentEpisode;
+      if (targetEpisode < 1 || targetEpisode > series.totalEpisodes) {
+        await interaction.editReply(
+          `❌ El episodio debe estar entre **1** y **${series.totalEpisodes}**.`,
+        );
+        return;
+      }
+
+      const isCurrentEpisode = targetEpisode === series.currentEpisode;
+
+      if (completed && isCurrentEpisode) {
         const dependencies: Partial<Record<FansubRole, FansubRole[]>> = {
           ed: ["tl"],
           tlc: ["ed"],
@@ -1044,10 +1071,12 @@ export default createCommand({
         }
       }
 
-      series.stages[role] = completed;
+      if (isCurrentEpisode) {
+        series.stages[role] = completed;
+      }
       if (!series.history) series.history = [];
       series.history.push({
-        episode: series.currentEpisode,
+        episode: targetEpisode,
         role,
         userId: interaction.user.id,
         action: completed ? "done" : "undone",
@@ -1075,12 +1104,12 @@ export default createCommand({
         .setTitle(`🎬 ${series.name}`)
         .setDescription(
           completed
-            ? `🔥 **${ROLE_LABELS[role]}** marcado como completado en el episodio **${series.currentEpisode}**.`
-            : `⏳ **${ROLE_LABELS[role]}** desmarcado como pendiente en el episodio **${series.currentEpisode}**.`,
+            ? `🔥 **${ROLE_LABELS[role]}** marcado como completado en el episodio **${targetEpisode}**.`
+            : `⏳ **${ROLE_LABELS[role]}** desmarcado como pendiente en el episodio **${targetEpisode}**.`,
         )
         .addFields(
           {
-            name: `Progreso (Ep. ${series.currentEpisode}):`,
+            name: `Progreso (Ep. ${targetEpisode}):`,
             value: progressText,
             inline: false,
           },
@@ -1091,7 +1120,7 @@ export default createCommand({
           },
           {
             name: "📺 Episodio",
-            value: `\`${series.currentEpisode} / ${series.totalEpisodes}\``,
+            value: `\`${targetEpisode} / ${series.totalEpisodes}\``,
             inline: true,
           },
         )
